@@ -202,7 +202,7 @@ async function startFamily() {
     <label for="exp">Fjernes fra skjermen</label><input id="exp" type="datetime-local">
     <div class="chips"><button class="chip" data-k="1">1 time</button><button class="chip" data-k="eod">Slutten av dagen</button>
       <button class="chip" data-k="24">1 døgn</button><button class="chip" data-k="168">1 uke</button></div>
-    <button id="send">Send til skjermen</button><p id="note"></p></div>
+    <button id="send">Send til skjermen</button><button class="link" id="cancel" hidden>Avbryt redigering</button><p id="note"></p></div>
     <div class="card"><h1>Beskjeder</h1><div id="list"></div></div>
     <details class="card"><summary>Hjelp</summary>
         <p><b>Ny beskjed:</b> Skriv kort og tydelig. Husk dag, dato og klokkeslett eller annen relevant info (hold det korttfattet).</p>
@@ -235,10 +235,20 @@ async function startFamily() {
     const now = Date.now();
     $('#list').innerHTML = messages.length ? messages.map(m => `<div class="item"><div>${esc(m.text)}<small>${
       m.author ? esc(m.author) + ' · ' : ''}${fmt(m.show_at)} → ${fmt(m.expires_at)}${new Date(m.show_at) > now ? ' · planlagt' : ''}</small></div>${
-      m.user_id === uid || role === 'admin' ? `<button class="del" data-id="${m.id}">Slett</button>` : ''}</div>`).join('')
+            m.user_id === uid || role === 'admin' ? `<div style="display:flex;gap:6px"><button class="chip" data-edit="${m.id}">Rediger</button><button class="del" data-id="${m.id}">Slett</button></div>` : ''}</div>`).join('')
       : '<p>Ingen aktive eller planlagte beskjeder.</p>';
   };
   const all = () => { status(); list(); };
+
+  let editId = null;
+  const stopEdit = () => {
+    editId = null;
+    $('#txt').value = ''; $('#note').textContent = '';
+    $('#show').value = dtl(new Date()); setExp('eod');
+    $('#send').textContent = 'Send til skjermen';
+    $('#cancel').hidden = true;
+  };
+  $('#cancel').onclick = stopEdit;
 
   $('#send').onclick = async () => {
     const text = $('#txt').value.trim();
@@ -246,13 +256,31 @@ async function startFamily() {
     if (!text) { $('#note').textContent = 'Skriv en beskjed først.'; return; }
     if (isNaN(show) || isNaN(exp) || exp <= show) { $('#note').textContent = 'Fjerning må være etter at beskjeden vises.'; return; }
     if (exp <= new Date()) { $('#note').textContent = 'Fjerningstidspunktet har allerede passert.'; return; }
-    const { error } = await sb.from('messages').insert({ text, show_at: show.toISOString(), expires_at: exp.toISOString() });
-    $('#note').textContent = error ? 'Kunne ikke sende. Prøv igjen.' : '';
-    if (!error) { $('#txt').value = ''; list(); }
+    const row = { text, show_at: show.toISOString(), expires_at: exp.toISOString() };
+    const q = sb.from('messages');
+    const { data, error } = await (editId ? q.update(row).eq('id', editId) : q.insert(row)).select();
+    if (error || !data.length) { $('#note').textContent = 'Kunne ikke lagre. Prøv igjen.'; return; }
+    stopEdit(); list();
   };
+
   $('#list').onclick = async e => {
-    const id = e.target.dataset.id;
-    if (id) { await sb.from('messages').delete().eq('id', id); list(); }
+    const { id, edit } = e.target.dataset;
+    if (edit) {
+      const m = messages.find(x => x.id === edit);
+      if (!m) return;
+      editId = m.id;
+      $('#txt').value = m.text;
+      $('#show').value = dtl(new Date(m.show_at));
+      $('#exp').value = dtl(new Date(m.expires_at));
+      $('#send').textContent = 'Lagre endringer';
+      $('#cancel').hidden = false;
+      $('#txt').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    if (id) {
+      await sb.from('messages').delete().eq('id', id);
+      if (id === editId) stopEdit();
+      list();
+    }
   };
   $('#out').onclick = () => sb.auth.signOut().then(() => location.reload());
   all(); setInterval(all, 60000);
