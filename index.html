@@ -141,7 +141,7 @@ function startDisplay() {
         .sort((a, b) => new Date(a.expires_at) - new Date(b.expires_at));
     $('#list').innerHTML = act.length
       ? act.map(m => `<div class="msg${seen && !seen.has(m.id) ? ' new' : ''}">${avatar(m.author)}<div><span>${esc(m.text)}</span>
-          <small>$${m.author ? '<small>Fra ' + esc(m.author) + '</small>' : ''}</small></div></div>`).join('')
+        ${m.author ? '<small>Fra ' + esc(m.author) + '</small>' : ''}</div></div>`).join('')
       : '<p class="none">Ingen beskjeder akkurat nå</p>';
     seen = new Set(act.map(m => m.id));
   };
