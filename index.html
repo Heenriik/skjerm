@@ -197,7 +197,7 @@ async function startFamily() {
 
   app.innerHTML = `<div class="card"><div id="status"></div><h1>Ny beskjed</h1>
     <div class="me">${avatar(alias)}<span>Sender som <b>${esc(alias)}</b></span><button class="link" id="chg">Endre</button></div>
-    <textarea id="txt" rows="4" maxlength="300" placeholder="Skriv beskjeden. Husk dag, dato og klokkeslett, f.eks. Kommer på besøk tirsdag 14. des. kl. 10:30»"></textarea>
+    <textarea id="txt" rows="4" maxlength="300" placeholder="Skriv beskjeden. Husk dag, dato og klokkeslett, f.eks. «Kommer på besøk tirsdag 14. des. kl. 10:30»"></textarea>
     <label for="show">Vises på skjermen fra</label><input id="show" type="datetime-local">
     <label for="exp">Fjernes fra skjermen</label><input id="exp" type="datetime-local">
     <div class="chips"><button class="chip" data-k="1">1 time</button><button class="chip" data-k="eod">Slutten av dagen</button>
