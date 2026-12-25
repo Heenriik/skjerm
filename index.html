@@ -13,7 +13,9 @@ body.display{background:var(--bg);color:var(--ink);height:100vh;overflow:hidden}
 .display #app{height:100%;display:grid;grid-template-columns:1fr 1.25fr;gap:4vw;padding:5vh 4vw}
 .display #wd{font-size:min(9.5vw,17vh);font-weight:800;line-height:1}
 .display #dt{font-size:min(5vw,9vh);font-weight:600;margin-top:.15em}
+.display #dt small{display:block;font-size:.7em;color:var(--mute)}
 .display #clock{font-size:min(7vw,13vh);font-weight:700;color:var(--clock);margin-top:.5em}
+.display #today{font-size:min(3.5vw,6vh);font-weight:600;color:var(--clock);margin-top:.8em;white-space:pre-line}
 .display .msg{display:flex;gap:.6em;align-items:flex-start;font-size:clamp(26px,3.4vw,54px);line-height:1.25;margin-bottom:.7em}
 .display .msg.new{animation:pop .7s cubic-bezier(.2,1.3,.4,1)}
 .display .msg small{display:block;color:var(--mute);font-size:.55em;margin-top:.15em}
@@ -88,6 +90,55 @@ const avatar = name => {
   return `<span class="av" style="background:hsl(${h} 55% 38%)">${esc(ini)}</span>`;
 };
 let messages = [];
+let birthdays = [];
+
+const rel = (text, from) => text.replace(/\{(\d{1,2})\.(\d{1,2})\.?\}/g, (hit, d, m) => {
+  const day = x => Date.UTC(x.getFullYear(), x.getMonth(), x.getDate());
+  const start = new Date(from);
+  let date = new Date(start.getFullYear(), m - 1, +d);
+  if (day(date) < day(start)) date = new Date(start.getFullYear() + 1, m - 1, +d);
+  if (date.getDate() !== +d || date.getMonth() !== m - 1) return hit;
+  const n = Math.round((day(date) - day(new Date())) / 864e5);
+  if (n === 0) return 'i dag';
+  const when = n === 1 ? 'i morgen' : n === 2 ? 'i overmorgen' : n > 0 ? `om ${n} dager`
+    : n === -1 ? 'i går' : `for ${-n} dager siden`;
+  return `${when} (${date.toLocaleDateString('nb-NO', { weekday: 'long', day: 'numeric', month: 'long' })})`;
+});
+
+const DAYS = {
+  '1.1':'1. nyttårsdag', '21.1':'Kronprinsesse Ingrid Alexandras bursdag', '6.2':'Samenes nasjonaldag',
+  '8.3':'Kvinnedagen', '1.5':'Arbeidernes dag', '8.5':'Frigjøringsdagen', '17.5':'Grunnlovsdagen',
+  '7.6':'Unionsoppløsningen', '23.6':'Sankthansaften', '4.7':'Dronning Sonjas bursdag',
+  '20.7':'Kong Haakons bursdag', '29.7':'Olsok', '19.8':'Dronning Mette-Marits bursdag',
+  '24.12':'Julaften', '25.12':'1. juledag', '26.12':'2. juledag', '31.12':'Nyttårsaften'
+};
+const EASTER = { '-49':'Fastelavn', '-7':'Palmesøndag', '-3':'Skjærtorsdag', '-2':'Langfredag',
+  0:'1. påskedag', 1:'2. påskedag', 39:'Kristi himmelfartsdag', 49:'1. pinsedag', 50:'2. pinsedag' };
+const easter = y => {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100;
+  const h = (19 * a + b - Math.floor(b / 4) - Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3) + 15) % 30;
+  const l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - c % 4) % 7;
+  const x = h + l - 7 * Math.floor((a + 11 * h + 22 * l) / 451) + 114;
+  return Date.UTC(y, Math.floor(x / 31) - 1, x % 31 + 1);
+};
+const today = n => {
+  const y = n.getFullYear(), m = n.getMonth() + 1, d = n.getDate();
+  const leap = new Date(y, 1, 29).getDate() === 29;
+  const out = birthdays.filter(p => {
+    let [, bm, bd] = p.born.split('-').map(Number);
+    if (bm === 2 && bd === 29 && !leap) bd = 28;
+    return bm === m && bd === d;
+  }).map(p => {
+    const by = Number(p.born.slice(0, 4));
+    return by > 1900 ? `🎂 ${p.name} fyller ${y - by} år` : `🎂 ${p.name} har bursdag`;
+  });
+  const e = EASTER[Math.round((Date.UTC(y, m - 1, d) - easter(y)) / 864e5)];
+  if (e) out.push(e);
+  if (DAYS[`${d}.${m}`]) out.push(DAYS[`${d}.${m}`]);
+  if (n.getDay() === 0 && d >= 8 && d <= 14 && m === 2) out.push('Morsdag');
+  if (n.getDay() === 0 && d >= 8 && d <= 14 && m === 11) out.push('Farsdag');
+  return out.join('\n');
+};
 
 async function load() {
   const { data, error } = await sb.from('messages').select('*')
@@ -118,7 +169,7 @@ function showLogin() {
 /* ---------- Skjermen (nettbrettet, #display) ---------- */
 function startDisplay() {
   document.body.className = 'display';
-  app.innerHTML = '<div><div id="wd"></div><div id="dt"></div><div id="clock"></div></div><div id="list"></div>';
+  app.innerHTML = '<div><div id="wd"></div><div id="dt"></div><div id="clock"></div><div id="today"></div></div><div id="list"></div>';
   let lastOk = Date.now(), lastLoad = Date.now(), seen = null;
 
   const phase = h => (h >= 22 || h < 6) ? 'night' : h < 10 ? 'morning' : h < 18 ? 'day' : 'evening';
@@ -131,8 +182,9 @@ function startDisplay() {
         try { window.fully && fully.setScreenBrightness(p === 'night' ? 15 : 200); } catch (e) {}
     }
     $('#wd').textContent = cap(n.toLocaleDateString('nb-NO', { weekday: 'long' }));
-    $('#dt').textContent = n.toLocaleDateString('nb-NO', { day: 'numeric', month: 'long' });
+    $('#dt').innerHTML = `${n.toLocaleDateString('nb-NO', { day: 'numeric', month: 'long' })}<small>${n.getFullYear()}</small>`;
     $('#clock').textContent = n.toLocaleTimeString('nb-NO', { hour: '2-digit', minute: '2-digit' });
+    $('#today').textContent = today(n);
   };
   // Viser beskjeder mellom «vises fra» og «fjernes». Planlagte beskjeder poppes opp uten nettkontakt.
   const draw = () => {
@@ -140,12 +192,17 @@ function startDisplay() {
     const act = messages.filter(m => new Date(m.show_at) <= now && new Date(m.expires_at) > now)
         .sort((a, b) => new Date(a.expires_at) - new Date(b.expires_at));
     $('#list').innerHTML = act.length
-      ? act.map(m => `<div class="msg${seen && !seen.has(m.id) ? ' new' : ''}">${avatar(m.author)}<div><span>${esc(m.text)}</span>
+      ? act.map(m => `<div class="msg${seen && !seen.has(m.id) ? ' new' : ''}">${avatar(m.author)}<div><span>${esc(rel(m.text, m.show_at))}</span>
         ${m.author ? '<small>Fra ' + esc(m.author) + '</small>' : ''}</div></div>`).join('')
       : '<p class="none">Ingen beskjeder akkurat nå</p>';
     seen = new Set(act.map(m => m.id));
   };
-  const refresh = async () => { try { await load(); lastOk = lastLoad = Date.now(); } catch (e) {} draw(); };
+  const refresh = async () => {
+    try { await load(); lastOk = lastLoad = Date.now(); } catch (e) {}
+    const { data } = await sb.from('birthdays').select('name,born');
+    if (data) birthdays = data;
+    draw();
+  };
   const beat = async () => {
     try { const { error } = await sb.from('heartbeat').upsert({ id: 1, last_seen: new Date().toISOString() }); if (!error) {
         lastOk = Date.now();
@@ -203,15 +260,16 @@ async function startFamily() {
     <div class="chips"><button class="chip" data-k="1">1 time</button><button class="chip" data-k="eod">Slutten av dagen</button>
       <button class="chip" data-k="24">1 døgn</button><button class="chip" data-k="168">1 uke</button></div>
     <button id="send">Send til skjermen</button><button class="link" id="cancel" hidden>Avbryt redigering</button><p id="note"></p></div>
-    <div class="card"><h1>Beskjeder</h1><div id="list"></div></div>
     <details class="card"><summary>Hjelp</summary>
         <p><b>Ny beskjed:</b> Skriv kort og tydelig. Husk dag, dato og klokkeslett eller annen relevant info (hold det korttfattet).</p>
+        <p><b>Dato i beskjed:</b> Skriv datoen i krøllparenteser: «Du skal til tannlegen {14.1}». Dette blir da en nedtelling hver dag før datoen: «Du skal til tannlegen om 3 dager», «... i morgen», «... i dag», osv.</p>
         <p><b>Vises på skjermen fra:</b> Når beskjeden dukker opp på skjermen. Du kan planlegge dette frem i tid.</p>
         <p><b>Fjernes fra skjermen:</b> Når den forsvinner fra skjermen.</p>
         <p><b>Avsender:</b> Navnet ditt vil vises under beskjeden. Trykk «Endre» for å bytte.</p>
-        <p><b>Skjermen er på/offline:</b> Viser om skjermen er koblet til akkurat nå.</p>
+        <p><b>Skjermen er på/offline:</b> Viser om skjermen er koblet opp akkurat nå. (offline kan også bety at det ikke er nett)</p>
         <p><b>Beskjeder:</b> Dine beskjeder som ligger på skjermen. Du kan bare slette det du selv har sendt inn (med unntak av admin brukere).</p>
     </details>
+    <div class="card"><h1>Beskjeder</h1><div id="list"></div></div>
     <button class="link" id="out">Logg ut</button>`;
   $('#show').value = dtl(new Date());
   const setExp = k => {
