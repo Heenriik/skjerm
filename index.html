@@ -50,6 +50,7 @@ button.del:hover{background:#fbe1df;box-shadow:none;transform:none}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
 .chip{width:auto;padding:6px 12px;margin:0;background:#e6ecf0;color:#14212b;font-size:14px;font-weight:500}
 .chip:hover{background:#d5dee5;box-shadow:none}
+.chip.on{background:#0e2a3b;color:#fff}
 .me{display:flex;align-items:center;gap:8px;margin-bottom:12px;color:#4a5b69}
 .me .av{width:32px;height:32px;font-size:13px}
 #status{font-weight:600;margin-bottom:12px;padding:10px 12px;border-radius:10px}
@@ -92,6 +93,7 @@ const avatar = name => {
 let messages = [];
 let birthdays = [];
 
+// Dato som endrer seg i beskjed
 const rel = (text, from) => text.replace(/\{(\d{1,2})\.(\d{1,2})\.?\}/g, (hit, d, m) => {
   const day = x => Date.UTC(x.getFullYear(), x.getMonth(), x.getDate());
   const start = new Date(from);
@@ -102,7 +104,7 @@ const rel = (text, from) => text.replace(/\{(\d{1,2})\.(\d{1,2})\.?\}/g, (hit, d
   if (n === 0) return 'i dag';
   const when = n === 1 ? 'i morgen' : n === 2 ? 'i overmorgen' : n > 0 ? `om ${n} dager`
     : n === -1 ? 'i går' : `for ${-n} dager siden`;
-  return `${when} (${date.toLocaleDateString('nb-NO', { weekday: 'long', day: 'numeric', month: 'long' })})`;
+  return when;
 });
 
 const DAYS = {
@@ -183,9 +185,10 @@ function startDisplay() {
     }
     $('#wd').textContent = cap(n.toLocaleDateString('nb-NO', { weekday: 'long' }));
     $('#dt').innerHTML = `${n.toLocaleDateString('nb-NO', { day: 'numeric', month: 'long' })}<small>${n.getFullYear()}</small>`;
-    $('#clock').textContent = n.toLocaleTimeString('nb-NO', { hour: '2-digit', minute: '2-digit' });
     $('#today').textContent = today(n);
+    $('#clock').textContent = n.toLocaleTimeString('nb-NO', { hour: '2-digit', minute: '2-digit' });
   };
+
   // Viser beskjeder mellom «vises fra» og «fjernes». Planlagte beskjeder poppes opp uten nettkontakt.
   const draw = () => {
     const now = Date.now();
@@ -254,7 +257,7 @@ async function startFamily() {
 
   app.innerHTML = `<div class="card"><div id="status"></div><h1>Ny beskjed</h1>
     <div class="me">${avatar(alias)}<span>Sender som <b>${esc(alias)}</b></span><button class="link" id="chg">Endre</button></div>
-    <textarea id="txt" rows="4" maxlength="300" placeholder="Skriv beskjeden. Husk dag, dato og klokkeslett, f.eks. «Kommer på besøk tirsdag 14. des. kl. 10:30»"></textarea>
+    <textarea id="txt" rows="4" maxlength="300" placeholder="Skriv beskjeden. Husk dag, dato og klokkeslett, f.eks. «Kommer på besøk {14.12}, tirsdag 14. des. kl. 10:30»"></textarea>
     <label for="show">Vises på skjermen fra</label><input id="show" type="datetime-local">
     <label for="exp">Fjernes fra skjermen</label><input id="exp" type="datetime-local">
     <div class="chips"><button class="chip" data-k="1">1 time</button><button class="chip" data-k="eod">Slutten av dagen</button>
@@ -269,8 +272,11 @@ async function startFamily() {
         <p><b>Skjermen er på/offline:</b> Viser om skjermen er koblet opp akkurat nå. (offline kan også bety at det ikke er nett)</p>
         <p><b>Beskjeder:</b> Dine beskjeder som ligger på skjermen. Du kan bare slette det du selv har sendt inn (med unntak av admin brukere).</p>
     </details>
-    <div class="card"><h1>Beskjeder</h1><div id="list"></div></div>
+    <div class="card"><h1>Beskjeder</h1><div class="chips" id="weeks"></div>
+    <input id="wk" type="number" min="1" max="53" placeholder="Gå til uke nr."><p id="range"></p><div id="list"></div></div>
+
     <button class="link" id="out">Logg ut</button>`;
+
   $('#show').value = dtl(new Date());
   const setExp = k => {
     const s = new Date($('#show').value || Date.now());
@@ -288,14 +294,45 @@ async function startFamily() {
     el.textContent = mins < 3 ? 'Skjermen er på'
       : h ? 'Skjermen er offline siden ' + fmt(h.last_seen) : 'Skjermen har ikke vært på ennå';
   };
-  const list = async () => {
-    await load();
-    const now = Date.now();
-    $('#list').innerHTML = messages.length ? messages.map(m => `<div class="item"><div>${esc(m.text)}<small>${
-      m.author ? esc(m.author) + ' · ' : ''}${fmt(m.show_at)} → ${fmt(m.expires_at)}${new Date(m.show_at) > now ? ' · planlagt' : ''}</small></div>${
-            m.user_id === uid || role === 'admin' ? `<div style="display:flex;gap:6px"><button class="chip" data-edit="${m.id}">Rediger</button><button class="del" data-id="${m.id}">Slett</button></div>` : ''}</div>`).join('')
-      : '<p>Ingen aktive eller planlagte beskjeder.</p>';
+
+  const monday = x => { const d = new Date(x); return new Date(d.getFullYear(), d.getMonth(), d.getDate() - (d.getDay() + 6) % 7); };
+  const addW = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7 * n);
+  const weekNo = mon => {
+    const th = Date.UTC(mon.getFullYear(), mon.getMonth(), mon.getDate() + 3);
+    return 1 + Math.floor((th - Date.UTC(new Date(th).getUTCFullYear(), 0, 1)) / 6048e5);
   };
+  let sel = monday(new Date());
+  const inWeek = (m, w) => new Date(m.show_at) < addW(w, 1) && new Date(m.expires_at) > w;
+
+  const render = () => {
+    const now = Date.now(), cur = monday(now);
+    if (sel < cur) sel = cur;
+    const starts = messages.map(m => +monday(Math.max(now, new Date(m.show_at))));
+    const weeks = [...new Set([+cur, ...starts, +sel])].sort((a, b) => a - b);
+    $('#weeks').innerHTML = weeks.map(t => {
+      const w = new Date(t), c = messages.filter(m => inWeek(m, w)).length;
+      return `<button class="chip${t === +sel ? ' on' : ''}" data-w="${t}">${t === +cur ? 'Denne uken' : 'Uke ' + weekNo(w)} (${c})</button>`;
+    }).join('');
+    const day = d => d.toLocaleDateString('nb-NO', { day: 'numeric', month: 'long' });
+    const end = new Date(sel.getFullYear(), sel.getMonth(), sel.getDate() + 6);
+    $('#range').textContent = `Uke ${weekNo(sel)}: ${day(sel)} – ${day(end)} ${end.getFullYear()}`;
+    const hits = messages.filter(m => inWeek(m, sel)).sort((a, b) => new Date(a.show_at) - new Date(b.show_at));
+    $('#list').innerHTML = hits.length ? hits.map(m => `<div class="item"><div>${esc(m.text)}<small>${
+      m.author ? esc(m.author) + ' · ' : ''}${fmt(m.show_at)} → ${fmt(m.expires_at)}${new Date(m.show_at) > now ? ' · planlagt' : ' · på skjermen'}</small></div>${
+      m.user_id === uid || role === 'admin' ? `<div style="display:flex;gap:6px"><button class="chip" data-edit="${m.id}">Rediger</button><button class="del" data-id="${m.id}">Slett</button></div>` : ''}</div>`).join('')
+      : '<p>Ingen beskjeder denne uken.</p>';
+  };
+  const list = async () => { await load(); render(); };
+
+  $('#weeks').onclick = e => { const t = e.target.dataset.w; if (t) { sel = new Date(+t); render(); } };
+  $('#wk').onchange = e => {
+    const cur = monday(new Date());
+    const w = Array.from({ length: 53 }, (_, i) => addW(cur, i)).find(x => weekNo(x) === +e.target.value);
+    if (w) { sel = w; render(); }
+    e.target.value = '';
+  };
+  
+  
   const all = () => { status(); list(); };
 
   let editId = null;
