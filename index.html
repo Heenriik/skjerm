@@ -200,12 +200,24 @@ function startDisplay() {
       : '<p class="none">Ingen beskjeder akkurat nå</p>';
     seen = new Set(act.map(m => m.id));
   };
+
   const refresh = async () => {
     try { await load(); lastOk = lastLoad = Date.now(); } catch (e) {}
     const { data } = await sb.from('birthdays').select('name,born');
     if (data) birthdays = data;
+    // Legge inn beskjeder fra "routines" tabellen på SupaBase
+    const r = await sb.from('routines').select('*');
+    if (r.data) {
+      const now = new Date(), d = now.toLocaleDateString('sv-SE'), wd = now.getDay() || 7;
+      messages = messages.filter(m => !m.routine).concat(r.data.filter(x => x.weekday === wd).map(x => ({
+        id: `r-${x.id}-${d}`, routine: true, text: x.text,
+        show_at: new Date(`${d}T00:00:00`).toISOString(),
+        expires_at: new Date(`${d}T${x.until}`).toISOString()
+      })));
+    }
     draw();
   };
+
   const beat = async () => {
     try { const { error } = await sb.from('heartbeat').upsert({ id: 1, last_seen: new Date().toISOString() }); if (!error) {
         lastOk = Date.now();
@@ -331,7 +343,7 @@ async function startFamily() {
     if (w) { sel = w; render(); }
     e.target.value = '';
   };
-  
+
   
   const all = () => { status(); list(); };
 
