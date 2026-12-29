@@ -193,9 +193,9 @@ function startDisplay() {
   const draw = () => {
     const now = Date.now();
     const act = messages.filter(m => new Date(m.show_at) <= now && new Date(m.expires_at) > now)
-        .sort((a, b) => new Date(a.expires_at) - new Date(b.expires_at));
+        .sort((a, b) => !!b.routine - !!a.routine || new Date(a.expires_at) - new Date(b.expires_at));
     $('#list').innerHTML = act.length
-      ? act.map(m => `<div class="msg${seen && !seen.has(m.id) ? ' new' : ''}">${avatar(m.author)}<div><span>${esc(rel(m.text, m.show_at))}</span>
+      ? act.map(m => `<div class="msg${seen && !seen.has(m.id) ? ' new' : ''}">${m.routine ? '<span class="av" style="background:#17435d">📅</span>' : avatar(m.author)}<div><span>${esc(rel(m.text, m.show_at))}</span>
         ${m.author ? '<small>Fra ' + esc(m.author) + '</small>' : ''}</div></div>`).join('')
       : '<p class="none">Ingen beskjeder akkurat nå</p>';
     seen = new Set(act.map(m => m.id));
